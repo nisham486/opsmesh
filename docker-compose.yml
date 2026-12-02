@@ -1,0 +1,87 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: opsmesh-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-opsmesh}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-opsmesh}
+      POSTGRES_DB: ${POSTGRES_DB:-opsmesh}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U opsmesh"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: opsmesh-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: opsmesh-backend
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-opsmesh}:${POSTGRES_PASSWORD:-opsmesh}@postgres:5432/${POSTGRES_DB:-opsmesh}
+      SYNC_DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-opsmesh}:${POSTGRES_PASSWORD:-opsmesh}@postgres:5432/${POSTGRES_DB:-opsmesh}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      CELERY_TASK_ALWAYS_EAGER: "false"
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  celery_worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: opsmesh-celery-worker
+    command: celery -A app.workers.celery_app worker --loglevel=info
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-opsmesh}:${POSTGRES_PASSWORD:-opsmesh}@postgres:5432/${POSTGRES_DB:-opsmesh}
+      SYNC_DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-opsmesh}:${POSTGRES_PASSWORD:-opsmesh}@postgres:5432/${POSTGRES_DB:-opsmesh}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      CELERY_TASK_ALWAYS_EAGER: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: opsmesh-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
+  redis_data:
